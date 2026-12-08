@@ -1,0 +1,135 @@
+/* ===== Base ===== */
+:root {
+  --text: #1f2328;
+  --muted: #59636e;
+  --bg: #ffffff;
+  --card: #f6f8fa;
+  --border: #d1d9e0;
+  --accent: #6d3fc0;
+  --accent-dark: #552f99;
+  --max: 780px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 17px;
+  line-height: 1.65;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.container {
+  max-width: var(--max);
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+a { color: var(--accent); }
+a:hover { color: var(--accent-dark); }
+
+h1, h2, h3 { line-height: 1.25; }
+h2 { margin-top: 56px; font-size: 1.5rem; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+h3 { margin-top: 32px; }
+
+/* ===== Header / nav ===== */
+.site-header {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+.nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.brand { font-weight: 700; color: var(--text); text-decoration: none; }
+.nav nav a { margin-left: 18px; text-decoration: none; color: var(--muted); }
+.nav nav a:first-child { margin-left: 0; }
+.nav nav a:hover { color: var(--accent); }
+
+/* ===== Hero ===== */
+.hero { padding-top: 56px; }
+.hero h1 { font-size: 2.4rem; margin: 0 0 4px; }
+.tagline { font-size: 1.15rem; color: var(--muted); margin: 0 0 20px; }
+.bio { max-width: 660px; }
+
+.links { margin-top: 20px; display: flex; gap: 12px; flex-wrap: wrap; }
+.button {
+  display: inline-block;
+  padding: 9px 18px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  text-decoration: none;
+  font-weight: 600;
+}
+.button:hover { background: var(--accent-dark); color: #fff; }
+.button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+.button.secondary:hover { background: var(--card); color: var(--accent-dark); }
+
+/* ===== Project cards ===== */
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 20px 24px;
+  margin: 20px 0;
+}
+.card h3 { margin: 0 0 4px; }
+.meta { color: var(--muted); font-size: 0.92rem; margin: 0 0 12px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
+.tags li { font-size: 0.82rem; background: #ece4fa; color: var(--accent-dark); padding: 2px 9px; border-radius: 999px; }
+.card-links { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 0; }
+.card-links a { font-weight: 600; text-decoration: none; }
+
+/* ===== Case study pages ===== */
+.case-study { padding-top: 24px; }
+.case-study h1 { font-size: 2rem; margin: 16px 0 4px; }
+.back { font-size: 0.95rem; text-decoration: none; }
+.summary {
+  background: var(--card);
+  border-left: 4px solid var(--accent);
+  padding: 14px 18px;
+  border-radius: 0 6px 6px 0;
+  margin: 20px 0;
+}
+.summary p { margin: 4px 0; }
+pre, code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88rem;
+}
+pre {
+  background: #0d1117;
+  color: #e6edf3;
+  padding: 16px;
+  border-radius: 8px;
+  overflow-x: auto;
+  line-height: 1.45;
+}
+:not(pre) > code { background: var(--card); padding: 2px 5px; border-radius: 4px; }
+.caption { color: var(--muted); font-size: 0.9rem; margin-top: -6px; }
+table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 0.95rem; }
+th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+th { background: var(--card); }
+.table-wrap { overflow-x: auto; }
+
+/* ===== Contact / footer ===== */
+.contact-list { padding-left: 20px; }
+.footer { margin-top: 64px; padding-top: 16px; padding-bottom: 32px; color: var(--muted); font-size: 0.9rem; border-top: 1px solid var(--border); }
+
+/* ===== Small screens ===== */
+@media (max-width: 520px) {
+  body { font-size: 16px; }
+  .hero h1 { font-size: 2rem; }
+  .case-study h1 { font-size: 1.6rem; }
+  .nav nav a { margin-left: 12px; }
+}

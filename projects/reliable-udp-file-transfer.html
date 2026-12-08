@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reliable File Transfer over UDP | Abylene Garcia</title>
+  <meta name="description" content="Case study: a Go-Back-N reliable UDP sender in Java with fast retransmit, Jacobson/Karels RTO, Karn's algorithm, and AIMD congestion control.">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="../index.html">Abylene Garcia</a>
+      <nav>
+        <a href="../index.html#projects">Projects</a>
+        <a href="../index.html#contact">Contact</a>
+        <a href="https://github.com/Abylene-Garcia">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container case-study">
+    <a class="back" href="../index.html#projects">← All projects</a>
+    <h1>Reliable File Transfer over UDP</h1>
+    <p class="meta">Java · CSC 138 Computer Networks, Sacramento State · Fall 2026 ·
+      <a href="https://github.com/Abylene-Garcia/reliable-udp-file-transfer">Source on GitHub</a></p>
+
+    <div class="summary">
+      <p><strong>Problem:</strong> deliver a file byte-for-byte over UDP, which can drop, delay, and reorder packets.</p>
+      <p><strong>My part:</strong> the sender's protocol logic: sliding window, retransmission timer, ACK handling, RTT estimation, and congestion control.</p>
+      <p><strong>Result:</strong> passed all 14 autograder tests, including timeout recovery, fast retransmit, Karn, reordering, high delay, limited bandwidth, and a combined stress test.</p>
+    </div>
+
+    <h2>The problem</h2>
+    <p>
+      UDP sends datagrams with no guarantees. Anything can be lost, duplicated, or arrive out of order.
+      To make a reliable transfer on top of it, the sender has to decide when a segment is lost, what to resend,
+      how long to wait before deciding, and how fast to send without overwhelming the path. Each of those decisions
+      has a failure mode: wait too long and the transfer crawls, wait too short and you flood the network with duplicates.
+    </p>
+    <p>
+      The course provided a receiver, an impairment proxy that can drop, delay, reorder, and throttle traffic, and the
+      sender's I/O plumbing. I implemented the eight methods that make the protocol decisions:
+    </p>
+    <div class="table-wrap">
+    <table>
+      <tr><th>Method</th><th>Responsibility</th></tr>
+      <tr><td><code>sendStep</code></td><td>One tick: check the retransmission timer, fill the window, choose how long to sleep (1–10 ms)</td></tr>
+      <tr><td><code>fillWindow</code></td><td>Send new segments while <code>nextSeq &lt; base + min(cwnd, maxWindow)</code>; start the timer only when the flight goes from empty to non-empty</td></tr>
+      <tr><td><code>handleAck</code></td><td>Classify an ACK as advancing, a qualifying duplicate, or stale</td></tr>
+      <tr><td><code>handleAdvancingAck</code></td><td>Slide the window, take an RTT sample if Karn allows it, grow <code>cwnd</code>, restart or stop the timer</td></tr>
+      <tr><td><code>handleDuplicateAck</code></td><td>On exactly the third duplicate, halve the window and fast-retransmit once</td></tr>
+      <tr><td><code>handleTimeout</code></td><td>Double the RTO, collapse <code>cwnd</code> to 1, resend everything outstanding</td></tr>
+      <tr><td><code>applyAckCredits</code></td><td>Slow start below <code>ssthresh</code>, then additive increase</td></tr>
+      <tr><td><code>updateRtt</code></td><td>Jacobson/Karels estimate: <code>RTO = SRTT + 4 × RTTVAR</code>, clamped to [100 ms, 60 s]</td></tr>
+    </table>
+    </div>
+
+    <h2>Architecture</h2>
+<pre>
+ sender ──DATA──▶ proxy ──DATA──▶ receiver
+   ▲          (drop / delay /         │
+   │           reorder / throttle)    │
+   └──────ACK──────◀──────ACK─────────┘
+
+ Wire format (text over UDP):
+   BEGIN &lt;id&gt; &lt;file&gt; &lt;segments&gt; &lt;md5&gt;
+   DATA  &lt;id&gt; &lt;seq&gt; &lt;base64 payload, 1000 bytes&gt;
+   ACK   &lt;id&gt; &lt;n&gt;      "I have every segment through n"
+   END   &lt;id&gt;
+</pre>
+    <p>
+      The receiver is Go-Back-N: it accepts only the next in-order segment and discards anything after a gap.
+      On the sender, two threads share state under one lock: the main thread sends and checks the timer, and an
+      ACK-reader thread processes acknowledgments as they arrive.
+    </p>
+
+    <h2>Design decisions and tradeoffs</h2>
+    <h3>One timer, not one per segment</h3>
+    <p>
+      Go-Back-N only needs to time the oldest unacknowledged segment, because a timeout resends everything from
+      <code>base</code> onward anyway. The timer starts when the window goes from empty to non-empty, restarts
+      whenever <code>base</code> advances, and stops when everything is acknowledged. Tracking one deadline instead of
+      thirty-two keeps the timer logic small and easy to check.
+    </p>
+    <h3>Karn's algorithm: don't time a retransmitted segment</h3>
+    <p>
+      If a segment was sent twice and an ACK arrives, there is no way to know which copy it acknowledges. Measuring
+      from the first send could inflate the RTT estimate; measuring from the second could make it far too small.
+      My code takes an RTT sample only when the acknowledged segment was never retransmitted. The flag is sticky,
+      so one retransmission permanently disqualifies that segment.
+    </p>
+    <h3>Backoff that recovers</h3>
+    <p>
+      Each timeout doubles the RTO (capped at 60 s). That is the right response when the network is congested,
+      but the sender shouldn't stay slow after conditions improve. The next valid RTT sample recomputes the RTO
+      from the Jacobson/Karels estimate, which replaces the backed-off value.
+    </p>
+    <h3>Fast retransmit fires once per hole</h3>
+    <p>
+      Three duplicate ACKs strongly suggest one specific segment is lost, so the sender resends it without waiting
+      for the timer. But a fourth and fifth duplicate for the same hole are expected, since the segments already in
+      flight keep arriving. I track <code>fastRetransmittedBase</code> so those don't trigger a second resend or cut the window again.
+    </p>
+    <h3>Additive increase by credits</h3>
+    <p>
+      In congestion avoidance, <code>cwnd</code> should grow by about one segment per round trip. One cumulative ACK
+      can cover several segments, so I count each newly acknowledged segment as a credit and grow the window
+      only when credits reach <code>cwnd</code>. That keeps growth linear even when ACKs are batched.
+    </p>
+
+    <h2>Verification</h2>
+    <p>
+      Beyond the course autograder, I ran the sender through the provided test script, which starts a fresh receiver and proxy, transfers a
+      file, and compares the received bytes to the original. Three scenarios on a 50-segment file:
+    </p>
+    <div class="table-wrap">
+    <table>
+      <tr><th>Scenario</th><th>Result</th><th>Retransmissions</th><th>Timeouts</th><th>Time</th></tr>
+      <tr><td>Clean link, 15 ms delay</td><td>Match</td><td>0</td><td>0</td><td>413 ms</td></tr>
+      <tr><td>Segment 5 dropped once</td><td>Match</td><td>6</td><td>1</td><td>689 ms</td></tr>
+      <tr><td>10% loss + reordering</td><td>Match</td><td>35</td><td>10</td><td>2,903 ms</td></tr>
+    </table>
+    </div>
+    <p>On the clean link, slow start grows the window from 1 to the cap of 8 with no loss:</p>
+<pre>
+STATS segments_sent=50 retransmissions=0 dup_acks=0 timeouts=0 final_cwnd=8 avg_rtt=35.089 total_time=412.608
+</pre>
+
+    <h2>An edge case the logs revealed</h2>
+    <p>
+      The single-drop run is the most interesting trace, because three mechanisms fire in a row and the result
+      shows a real limitation of Go-Back-N:
+    </p>
+<pre>
+SEND seq=10 size=1000
+DUP_ACK ack=4 count=1
+DUP_ACK ack=4 count=2
+DUP_ACK ack=4 count=3
+FAST_RETRANSMIT seq=5
+CWND cwnd=3 ssthresh=3 phase=congestion_avoidance
+RESEND seq=5 reason=fast_retransmit
+DUP_ACK ack=4 count=4
+DUP_ACK ack=4 count=5
+ACK ack=5
+TIMEOUT base=6 resending=5 rto_before=123.805 rto_after=247.611
+CWND cwnd=1 ssthresh=2 phase=slow_start
+RESEND seq=6 reason=timeout
+  ...
+RESEND seq=10 reason=timeout
+ACK ack=6
+</pre>
+    <p class="caption">Sender log with the proxy set to drop segment 5 once (<code>--drop-data-once 5</code>).</p>
+    <ol>
+      <li><strong>Fast retransmit works as designed.</strong> Segments 6–10 each trigger a duplicate <code>ACK 4</code>. On the third, the sender halves the window and resends only segment 5. Duplicates 4 and 5 are counted but do not trigger a second resend.</li>
+      <li><strong>Karn's rule is visible.</strong> <code>ACK ack=5</code> has no <code>rtt=</code> field, because segment 5 was retransmitted, so no sample is taken.</li>
+      <li><strong>Then a timeout anyway.</strong> I expected the fast retransmit to finish the recovery, but the ACK only reached 5, not 10. The reason is on the receiver side: it had <em>discarded</em> segments 6–10 because they arrived after the gap. The sender had no way to know that until the timer fired, and then had to resend all five.</li>
+    </ol>
+    <p>
+      That is the main cost of Go-Back-N: one lost segment can cost a whole window of resends and a timeout.
+      A selective-repeat receiver that buffered 6–10 would have recovered with the single fast retransmit.
+    </p>
+
+    <h2>What I'd improve next</h2>
+    <ul>
+      <li><strong>Selective acknowledgment.</strong> Buffering out-of-order segments at the receiver and reporting which ones arrived (like TCP SACK) would remove the extra timeout shown above.</li>
+      <li><strong>An event-driven timer.</strong> The send loop polls every 1–10 ms. A scheduled executor or a timed wait on a condition would avoid waking up when nothing has changed.</li>
+      <li><strong>The 32-segment window cap.</strong> It comes from the assignment. On a high-bandwidth, high-latency path, that cap rather than congestion control would limit throughput.</li>
+    </ul>
+
+    <p><a href="https://github.com/Abylene-Garcia/reliable-udp-file-transfer">View the source, README, and test script on GitHub →</a></p>
+  </main>
+
+  <footer class="container footer">
+    <p><a href="../index.html">← Back to all projects</a> · © 2026 Abylene Garcia</p>
+  </footer>
+
+</body>
+</html>

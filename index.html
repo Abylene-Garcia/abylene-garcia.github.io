@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Abylene Garcia | Computer Science, Networking &amp; Systems</title>
+  <meta name="description" content="Portfolio of Abylene Garcia, Computer Science student at Sacramento State: Java networking and systems projects with engineering case studies.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="index.html">Abylene Garcia</a>
+      <nav>
+        <a href="#projects">Projects</a>
+        <a href="#contact">Contact</a>
+        <a href="https://github.com/Abylene-Garcia">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero container">
+      <h1>Abylene Garcia</h1>
+      <p class="tagline">Computer Science student at Sacramento State · Networking &amp; systems · Java</p>
+      <p class="bio">
+        I build network software in Java: servers that speak real wire protocols, senders that stay
+        reliable when packets are lost or reordered, and control planes that recompute routes when
+        links fail. Each project below has a case study covering the problem, the design decisions,
+        how I tested it, and what I would improve.
+      </p>
+      <div class="links">
+        <a class="button" href="https://github.com/Abylene-Garcia">GitHub</a>
+        <a class="button secondary" href="mailto:abbyygm05@gmail.com">Email me</a>
+      </div>
+    </section>
+
+    <section id="projects" class="container">
+      <h2>Projects</h2>
+
+      <article class="card">
+        <h3>Reliable File Transfer over UDP</h3>
+        <p class="meta">Java · Computer Networks (CSC 138), Fall 2026 · 14/14 autograder tests</p>
+        <ul class="tags">
+          <li>Go-Back-N</li><li>Fast retransmit</li><li>Jacobson/Karels RTO</li><li>Karn's algorithm</li><li>AIMD</li>
+        </ul>
+        <p>
+          A sender that delivers a file intact over UDP while packets are dropped, delayed, and reordered.
+          I implemented the sliding window, retransmission timer, RTT estimation, and congestion control.
+          The case study walks through a real trace where one lost packet triggers fast retransmit, Karn's rule, and then a timeout.
+        </p>
+        <p class="card-links">
+          <a href="projects/reliable-udp-file-transfer.html">Read the case study →</a>
+          <a href="https://github.com/Abylene-Garcia/reliable-udp-file-transfer">Code on GitHub →</a>
+        </p>
+      </article>
+
+      <article class="card">
+        <h3>Model Access Gateway</h3>
+        <p class="meta">Java · Computer Networks (CSC 138), Fall 2026</p>
+        <ul class="tags">
+          <li>HTTP/1.1 parsing</li><li>RFC 868</li><li>WHOIS</li><li>Redis RESP2</li><li>Virtual threads</li><li>Rate limiting</li>
+        </ul>
+        <p>
+          An HTTP gateway that rate-limits access to a model service per user. Each request makes it a client of three
+          backend protocols, with WHOIS and Redis queried concurrently and an atomic Redis <code>INCR</code> as the limiter.
+          The case study includes two autograder failures I diagnosed and fixed after grading.
+        </p>
+        <p class="card-links">
+          <a href="projects/model-access-gateway.html">Read the case study →</a>
+          <a href="https://github.com/Abylene-Garcia/model-access-gateway">Code on GitHub →</a>
+        </p>
+      </article>
+
+      <article class="card">
+        <h3>Link-State Routing Controller</h3>
+        <p class="meta">Java · Computer Networks (CSC 138), Fall 2026 · 11/11 autograder tests</p>
+        <ul class="tags">
+          <li>Dijkstra</li><li>Forwarding tables</li><li>Atomic snapshots</li><li>JSON over TCP</li>
+        </ul>
+        <p>
+          A centralized controller that rebuilds every router's forwarding table when a link fails, recovers, or changes cost,
+          then publishes all tables at once as one versioned snapshot so readers never see a half-updated network.
+        </p>
+        <p class="card-links">
+          <a href="projects/link-state-routing-controller.html">Read the case study →</a>
+          <a href="https://github.com/Abylene-Garcia/link-state-routing-controller">Code on GitHub →</a>
+        </p>
+      </article>
+    </section>
+
+    <section id="contact" class="container">
+      <h2>Contact</h2>
+      <ul class="contact-list">
+        <li>Email: <a href="mailto:abbyygm05@gmail.com">abbyygm05@gmail.com</a></li>
+        <li>GitHub: <a href="https://github.com/Abylene-Garcia">github.com/Abylene-Garcia</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <p>© 2026 Abylene Garcia · Built with plain HTML and CSS, hosted on GitHub Pages</p>
+  </footer>
+
+</body>
+</html>

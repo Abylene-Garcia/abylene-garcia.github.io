@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Model Access Gateway | Abylene Garcia</title>
+  <meta name="description" content="Case study: a concurrent HTTP/1.1 gateway in Java with tiered rate limiting using RFC 868 Time, WHOIS, and Redis RESP2 backends.">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="../index.html">Abylene Garcia</a>
+      <nav>
+        <a href="../index.html#projects">Projects</a>
+        <a href="../index.html#contact">Contact</a>
+        <a href="https://github.com/Abylene-Garcia">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container case-study">
+    <a class="back" href="../index.html#projects">← All projects</a>
+    <h1>Model Access Gateway</h1>
+    <p class="meta">Java · CSC 138 Computer Networks, Sacramento State · Fall 2026 ·
+      <a href="https://github.com/Abylene-Garcia/model-access-gateway">Source on GitHub</a></p>
+
+    <div class="summary">
+      <p><strong>Problem:</strong> protect an expensive model service by rate-limiting each user, with limits that depend on their account tier.</p>
+      <p><strong>My part:</strong> HTTP parsing and response framing, three backend protocol clients, and the concurrent request handler.</p>
+      <p><strong>Result:</strong> the graded version passed 9 of 11 tests. I diagnosed both failures and fixed them afterward. The repo history keeps the graded version and the fix as separate commits.</p>
+    </div>
+
+    <h2>The problem</h2>
+    <p>
+      An API gateway sits in front of a shared, expensive service and decides who gets through. For every chat
+      request, my gateway is a <strong>server</strong> to the caller and a <strong>client</strong> of four other
+      services, each speaking a different protocol:
+    </p>
+    <div class="table-wrap">
+    <table>
+      <tr><th>Service</th><th>Protocol</th><th>What the gateway needs from it</th></tr>
+      <tr><td>Time</td><td>RFC 868 over TCP: 4 raw bytes</td><td>The current 60-second rate-limit window</td></tr>
+      <tr><td>WHOIS</td><td>CRLF text over TCP</td><td>The caller's tier: DEFAULT (3/min) or REGISTERED (10/min)</td></tr>
+      <tr><td>Redis</td><td>RESP2 over TCP</td><td>An atomic count of this caller's attempts in this window</td></tr>
+      <tr><td>Model (fLLM)</td><td>HTTP + JSON</td><td>The answer, only if the request is allowed</td></tr>
+    </table>
+    </div>
+    <p>
+      The course provided the server startup, the model client, and the backend services. I implemented the seven
+      networking methods: <code>readLine</code>, <code>readRequest</code>, <code>writeResponse</code>,
+      <code>currentWindow</code>, <code>lookupTier</code>, <code>increment</code>, and <code>serve</code>.
+    </p>
+
+    <h2>Architecture</h2>
+<pre>
+read + validate HTTP request ──(invalid)──▶ 400 / 404 / 405
+            │
+            ▼
+   Time (RFC 868) ──▶ window = seconds_since_1900 / 60
+            │
+            ▼
+   key = usage:&lt;window&gt;:&lt;UserID&gt;
+            │
+     ┌──────┴──────┐      submitted together on virtual threads
+     ▼             ▼
+   WHOIS        Redis INCR
+   (tier)       (attempt #)
+     └──────┬──────┘
+            ▼
+   attempt ≤ limit ? ──no──▶ 429  (model never called)
+            │ yes
+            ▼
+       model query ──▶ 200
+</pre>
+
+    <h2>Design decisions and tradeoffs</h2>
+    <h3>The limiter is one atomic <code>INCR</code></h3>
+    <p>
+      The obvious approach is to read the count, add one, and write it back. With concurrent requests, two requests
+      can both read <code>2</code>, both decide they're under the limit, and both write <code>3</code>. Redis
+      <code>INCR</code> increments and returns the new value in one atomic step, so the returned number <em>is</em> this
+      request's attempt number. The gateway keeps no counter and no lock of its own.
+    </p>
+    <h3>WHOIS and Redis run at the same time</h3>
+    <p>
+      Both need the Time result (it's part of the Redis key), but they don't depend on each other. So
+      <code>serve()</code> submits both to a virtual-thread executor <em>before</em> waiting on either, and the total wait is the slower
+      of the two rather than their sum. If either fails, both futures are cancelled and the request returns 502.
+      If the thread is interrupted while waiting, it restores the interrupt flag before reporting the error.
+    </p>
+    <h3>Signed bytes, unsigned time</h3>
+    <p>
+      RFC 868 sends an unsigned 32-bit count of seconds since 1900. Java's <code>ByteBuffer.getInt()</code> reads it
+      as signed, so the value turns negative in 2036. Masking with <code>&amp; 0xFFFFFFFFL</code> keeps it correct.
+    </p>
+    <h3>Byte counts, not character counts</h3>
+    <p>
+      <code>Content-Length</code> and RESP bulk-string lengths are byte counts. I compute them from the encoded byte
+      arrays, not <code>String.length()</code>, so non-ASCII text is framed correctly. TCP can also deliver a body in
+      pieces, so <code>readRequest</code> loops until exactly <code>Content-Length</code> bytes have arrived.
+    </p>
+
+    <h2>Debugging: two autograder failures</h2>
+    <p>The graded submission failed two of eleven tests. Both came down to the same lesson: a protocol is a contract, and "close" doesn't pass.</p>
+    <h3>1. <code>path_not_found_404</code></h3>
+    <p>My 404 response was:</p>
+<pre>
+writeSafely(client, 404, "Not found", "Not found. \n");
+</pre>
+    <p>
+      The spec requires the status line <code>404 Not Found</code> and the body <code>Not found.\n</code>. Mine had a
+      lowercase <em>f</em> in the reason phrase and a stray space before the newline. Clients and test harnesses
+      compare these exactly, so two characters were enough to fail.
+    </p>
+    <h3>2. <code>missing_user_id_400</code></h3>
+    <p>
+      <code>serve()</code> read the <code>X-User-ID</code> header but never validated it. A request with no ID got
+      <code>null</code>, built the Redis key <code>usage:&lt;window&gt;:null</code>, and was metered and forwarded like a
+      real user. A malformed request should be rejected <em>before</em> it touches any backend. The fix validates the ID
+      against <code>[A-Za-z0-9._-]{1,64}</code> and throws a <code>RequestException</code>, which the existing handler
+      maps to 400. In the same change I added two other checks from the spec that I had missed: <code>Content-Type</code>
+      must be <code>text/plain</code>, and the query must not be blank.
+    </p>
+
+    <h2>Verification after the fix</h2>
+    <p>I ran the provided services locally and tested each case with <code>curl</code>:</p>
+<pre>
+$ curl -i -X POST -H "X-User-ID: alice" -H "Content-Type: text/plain" --data "hi" http://127.0.0.1:8080/wrong
+HTTP/1.1 404 Not Found
+Content-Type: text/plain; charset=utf-8
+Content-Length: 11
+Connection: close
+
+Not found.
+
+$ curl -i -X POST -H "Content-Type: text/plain" --data "hi" http://127.0.0.1:8080/chat
+HTTP/1.1 400 Bad Request
+...
+Missing or invalid X-User-ID
+
+$ curl -i -X POST -H "X-User-ID: alice" -H "Content-Type: text/plain" --data "How are you today?" http://127.0.0.1:8080/chat
+HTTP/1.1 200 OK
+...
+What part of that stands out most to you?
+</pre>
+    <p>And the rate limiter for a default-tier user (limit 3 per window):</p>
+<pre>
+attempt 1 -&gt; 200
+attempt 2 -&gt; 200
+attempt 3 -&gt; 200
+attempt 4 -&gt; 429
+</pre>
+
+    <h2>What I'd improve next</h2>
+    <ul>
+      <li><strong>An automated test suite.</strong> I verified the fix with <code>curl</code> by hand. Next I'd script these cases plus a concurrent burst for one user, to show that exactly 3 requests are approved per window under load.</li>
+      <li><strong>Strict UTF-8.</strong> <code>new String(bytes, UTF_8)</code> silently replaces malformed bytes. A <code>CharsetDecoder</code> set to report errors would reject bad input instead.</li>
+      <li><strong>Persistent connections.</strong> The gateway closes after every request, which keeps framing simple but costs a TCP handshake each time.</li>
+    </ul>
+
+    <p><a href="https://github.com/Abylene-Garcia/model-access-gateway">View the source, README, and commit history on GitHub →</a></p>
+  </main>
+
+  <footer class="container footer">
+    <p><a href="../index.html">← Back to all projects</a> · © 2026 Abylene Garcia</p>
+  </footer>
+
+</body>
+</html>

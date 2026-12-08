@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Link-State Routing Controller | Abylene Garcia</title>
+  <meta name="description" content="Case study: a centralized link-state routing controller in Java that rebuilds Dijkstra forwarding tables on link changes and publishes them as atomic versioned snapshots.">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="../index.html">Abylene Garcia</a>
+      <nav>
+        <a href="../index.html#projects">Projects</a>
+        <a href="../index.html#contact">Contact</a>
+        <a href="https://github.com/Abylene-Garcia">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container case-study">
+    <a class="back" href="../index.html#projects">← All projects</a>
+    <h1>Link-State Routing Controller</h1>
+    <p class="meta">Java · CSC 138 Computer Networks, Sacramento State · Fall 2026 ·
+      <a href="https://github.com/Abylene-Garcia/link-state-routing-controller">Source on GitHub</a></p>
+
+    <div class="summary">
+      <p><strong>Problem:</strong> keep every router's forwarding table correct as links fail, recover, and change cost, without readers ever seeing a half-updated network.</p>
+      <p><strong>My part:</strong> the event-processing controller and the forwarding-table builder.</p>
+      <p><strong>Result:</strong> passed all 11 autograder tests, 9/9 course unit tests, and every step of the course's end-to-end simulator.</p>
+    </div>
+
+    <h2>The problem</h2>
+    <p>
+      In link-state routing, every router's forwarding table is derived from the same map of the network. This project
+      models a centralized controller (similar to a software-defined networking control plane) that holds that map. When a
+      link goes down, comes back, or changes cost, the controller must recompute every router's table and publish
+      the new set. Clients talk to it over TCP with one JSON message per line: topology events go in, and route queries
+      are answered from the current tables.
+    </p>
+    <p>
+      The course provided the TCP server, JSON codec, topology graph, and Dijkstra solver. I implemented the two parts
+      that decide what gets published and when:
+    </p>
+    <ul>
+      <li><strong><code>RoutingController.handle()</code></strong>: accept <code>INIT</code> exactly once, reject link changes before it, apply each event, compute every table from one snapshot, and publish them together as a new numbered generation.</li>
+      <li><strong><code>ForwardingTableBuilder.build()</code></strong>: turn one router's shortest-path tree into a forwarding table of first hops, including the router itself and any unreachable destinations.</li>
+    </ul>
+
+    <h2>Architecture</h2>
+<pre>
+ client ──JSON line──▶ server
+                         │
+         INIT / LINK_DOWN / LINK_UP
+                         ▼
+             RoutingController.handle()     synchronized: one event at a time
+                         │
+        1. apply event to topology          invalid ──▶ ERROR, nothing changes
+        2. take ONE graph snapshot
+        3. for each router: Dijkstra ──▶ build forwarding table
+        4. publish all tables as generation N+1   ◀── single atomic swap
+                         │
+         QUERY / SNAPSHOT read the current published generation
+</pre>
+
+    <h2>Design decisions and tradeoffs</h2>
+    <h3>Every table comes from the same snapshot</h3>
+    <p>
+      If router A's table were built from one version of the graph and router B's from another, A could send traffic
+      to B expecting B to forward it on, while B's table points somewhere else. That kind of mismatch causes routing
+      loops and black holes. So <code>handle()</code> takes one frozen copy of the graph and computes every router's
+      table from that same copy.
+    </p>
+    <h3>Publish all tables or none</h3>
+    <p>
+      All new tables are built first, then swapped in with a single <code>AtomicReference.set()</code>. A query
+      running at the same moment sees either the complete old generation or the complete new one, never a mix.
+    </p>
+    <h3>Rejected events leave no trace</h3>
+    <p>
+      The topology update validates the event before anything is computed or published, and the generation number only
+      advances after a successful publish. An invalid event, like a link to an unknown router, returns
+      <code>ERROR</code> and the published tables and generation stay exactly as they were.
+    </p>
+    <h3>Events are processed strictly in order</h3>
+    <p>
+      <code>handle()</code> is <code>synchronized</code>. Without that, a slow recomputation for an older event could
+      finish after a newer one and overwrite fresh tables with stale ones.
+    </p>
+    <h3>First hops come from walking predecessors backward</h3>
+    <p>
+      Dijkstra gives, for each destination, the <em>previous</em> router on its shortest path. A forwarding table needs the
+      <em>next</em> router from the source. The builder walks the predecessor chain back from the destination until the
+      step just before the source; that node is the first hop. Routers missing from the distance map are marked
+      unreachable rather than left out, so every table covers every known router.
+    </p>
+
+    <h2>Verification</h2>
+    <p>
+      The course supplied two test tools, which I ran against my submission. The unit tests target the table builder,
+      including equal-cost ties, costs above the 32-bit range, and rebuilds that must not change earlier tables:
+    </p>
+<pre>
+PASS  self route
+PASS  direct neighbor
+PASS  multi-hop route
+PASS  unreachable destination
+PASS  complete table
+PASS  selected equal-cost predecessor tree
+PASS  large path cost
+PASS  unmodifiable result
+PASS  rebuild without obsolete routes
+9/9 cases passed
+</pre>
+    <p>
+      The simulator drives a fresh controller through failures, a partition, recoveries, a repeated link state, a cost
+      change, seven kinds of invalid requests, and TCP messages that arrive split or combined. After every step it
+      checks all 25 router-to-router routes against an independent Floyd-Warshall calculation:
+    </p>
+<pre>
+PASS  initial tables (generation 1)
+PASS  generation 2: R4-R5 down
+PASS  generation 3: R2-R3 down
+PASS  generation 4: R5-R4 up
+PASS  generation 5: R2-R3 up
+PASS  generation 6: R2-R3 up
+PASS  generation 7: R4-R5 up
+PASS  rejection preserves installed state
+TCP baseline, failure, partition, recovery, rejection, and framing: PASS
+</pre>
+
+    <h2>Example: failure, partition, rejection, recovery</h2>
+<pre>
+        1       1
+   A ────── B ────── D ──2── E
+    \               /
+   4 \─── C ───────/ 1
+</pre>
+    <div class="table-wrap">
+    <table>
+      <tr><th>Event</th><th>Generation</th><th>Route A → E</th></tr>
+      <tr><td>INIT</td><td>1</td><td>next hop B, cost 4</td></tr>
+      <tr><td>LINK_DOWN B–D</td><td>2</td><td>next hop C, cost 7 (rerouted)</td></tr>
+      <tr><td>LINK_DOWN D–E</td><td>3</td><td>unreachable (E is partitioned)</td></tr>
+      <tr><td>LINK_UP X–E (unknown router)</td><td>3 (unchanged)</td><td><code>ERROR</code>, tables untouched</td></tr>
+      <tr><td>LINK_UP D–E, cost 5</td><td>4</td><td>next hop C, cost 10</td></tr>
+    </table>
+    </div>
+    <p class="caption">From a live session against the controller. Link changes took about 0.5 ms from acceptance to publication on five routers.</p>
+
+    <h2>What I'd improve next</h2>
+    <ul>
+      <li><strong>Incremental recomputation.</strong> Every event reruns Dijkstra from all routers. That's fine at the assignment's 64-router limit, but a larger network would want to recompute only the trees affected by the changed link.</li>
+      <li><strong>Less repeated work in the builder.</strong> Each destination walks its own predecessor chain, which repeats work along shared paths. Caching each node's first hop as it's discovered would make table building linear.</li>
+      <li><strong>A concurrency test.</strong> The tests use one connection. I'd add one that fires queries from many connections during a burst of link changes, to show that no reader ever sees a mixed generation.</li>
+    </ul>
+
+    <p><a href="https://github.com/Abylene-Garcia/link-state-routing-controller">View the source, README, and test tools on GitHub →</a></p>
+  </main>
+
+  <footer class="container footer">
+    <p><a href="../index.html">← Back to all projects</a> · © 2026 Abylene Garcia</p>
+  </footer>
+
+</body>
+</html>
