@@ -5,8 +5,8 @@
   --bg: #ffffff;
   --card: #f6f8fa;
   --border: #d1d9e0;
-  --accent: #6d3fc0;
-  --accent-dark: #552f99;
+  --accent: #334155;
+  --accent-dark: #0f172a;
   --max: 780px;
 }
 
@@ -87,7 +87,7 @@ h3 { margin-top: 32px; }
 .card h3 { margin: 0 0 4px; }
 .meta { color: var(--muted); font-size: 0.92rem; margin: 0 0 12px; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
-.tags li { font-size: 0.82rem; background: #ece4fa; color: var(--accent-dark); padding: 2px 9px; border-radius: 999px; }
+.tags li { font-size: 0.82rem; background: #eef1f4; color: #334155; padding: 2px 9px; border-radius: 999px; }
 .card-links { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 0; }
 .card-links a { font-weight: 600; text-decoration: none; }
 
